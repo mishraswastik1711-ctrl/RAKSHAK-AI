@@ -29,19 +29,43 @@ export interface AggregateResult {
   recommended_actions: string[];
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+export interface HistoryRecord {
+  id: string;
+  analysis_type: ModuleName | "intelligence";
+  risk_level: RiskLevel;
+  explanation: string;
+  indicators: string[];
+  recommendations: string[];
+  limitations: string[];
+  report_data: AnalysisResult | AggregateResult;
+  created_at: string;
+}
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+export interface HistoryList {
+  total: number;
+  items: HistoryRecord[];
+}
+
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+
+async function request<T>(
+  path: string,
+  method: "GET" | "POST" | "DELETE" = "GET",
+  body?: unknown
+): Promise<T> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      method: body ? "POST" : "GET",
+      method,
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("Cannot reach the backend. Check that FastAPI is running on port 8000.");
+    throw new Error(
+      "Cannot reach the backend. Check that FastAPI is running on port 8000."
+    );
   }
 
   if (!response.ok) {
@@ -59,10 +83,41 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const analyzeModule = (module: ModuleName, content: string) =>
-  request<AnalysisResult>(`/api/v1/${module}/analyze`, { content });
+  request<AnalysisResult>(
+    `/api/v1/${module}/analyze`,
+    "POST",
+    { content }
+  );
 
 export const aggregateResults = (analyses: AnalysisResult[]) =>
-  request<AggregateResult>("/api/v1/intelligence/aggregate", { analyses });
+  request<AggregateResult>(
+    "/api/v1/intelligence/aggregate",
+    "POST",
+    { analyses }
+  );
+
+export const saveHistory = (
+  analysis_type: ModuleName | "intelligence",
+  report_data: AnalysisResult | AggregateResult
+) =>
+  request<HistoryRecord>("/api/v1/history", "POST", {
+    analysis_type,
+    report_data,
+  });
+
+export const listHistory = (limit = 20, offset = 0) =>
+  request<HistoryList>(
+    `/api/v1/history?limit=${limit}&offset=${offset}`
+  );
+
+export const getHistoryRecord = (id: string) =>
+  request<HistoryRecord>(`/api/v1/history/${encodeURIComponent(id)}`);
+
+export const deleteHistoryRecord = (id: string) =>
+  request<{ message?: string }>(
+    `/api/v1/history/${encodeURIComponent(id)}`,
+    "DELETE"
+  );
 
 export const checkBackend = () =>
   request<{ status: string; service: string }>("/health");

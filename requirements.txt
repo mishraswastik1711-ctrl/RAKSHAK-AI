@@ -7,3 +7,5 @@ aiosqlite
 python-dotenv
 pytest
 httpx
+
+greenlet

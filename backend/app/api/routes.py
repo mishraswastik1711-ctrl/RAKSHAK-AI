@@ -65,3 +65,6 @@ async def aggregate_intelligence(request: AggregatedAnalysisRequest):
         return aggregate_analyses(request)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+from backend.app.api.history_routes import history_router
+router.include_router(history_router)
