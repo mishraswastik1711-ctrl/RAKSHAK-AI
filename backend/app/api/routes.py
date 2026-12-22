@@ -2,6 +2,7 @@
 
 from backend.app.modules.scamshield.engine import analyze_message
 from backend.app.modules.webshield.engine import analyze_url
+from backend.app.modules.appshield.engine import analyze_app
 from backend.app.schemas.common import (
     AnalysisRequest,
     AnalysisResponse,
@@ -21,6 +22,9 @@ async def analyze_content(
 
     if module == ModuleName.WEBSHIELD:
         return analyze_url(request.content)
+
+    if module == ModuleName.APPSHIELD:
+        return analyze_app(request.content)
 
     return AnalysisResponse(
         module=module,

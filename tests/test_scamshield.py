@@ -33,8 +33,8 @@ def test_api_scamshield_endpoint():
 
 def test_other_modules_are_explicitly_unimplemented():
     response = client.post(
-        "/api/v1/appshield/analyze",
-        json={"content": "Example app requests access to contacts."},
+        "/api/v1/cybershield/analyze",
+        json={"content": "A user-submitted interaction for review."},
     )
     assert response.status_code == 200
     assert response.json()["status"] == "NOT_IMPLEMENTED"
@@ -46,4 +46,5 @@ def test_empty_content_is_rejected():
         json={"content": ""},
     )
     assert response.status_code == 422
+
 
