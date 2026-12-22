@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from backend.app.modules.scamshield.engine import analyze_message
 from backend.app.modules.webshield.engine import analyze_url
@@ -48,3 +48,20 @@ async def analyze_content(
             "Do not treat this response as a security assessment."
         ],
     )
+
+from backend.app.schemas.common import (
+    AggregatedAnalysisRequest,
+    AggregatedAnalysisResponse,
+)
+from backend.app.intelligence.engine import aggregate_analyses
+
+
+@router.post(
+    "/intelligence/aggregate",
+    response_model=AggregatedAnalysisResponse,
+)
+async def aggregate_intelligence(request: AggregatedAnalysisRequest):
+    try:
+        return aggregate_analyses(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
