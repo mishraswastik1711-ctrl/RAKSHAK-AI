@@ -31,14 +31,14 @@ def test_api_scamshield_endpoint():
     assert response.json()["status"] == "COMPLETED"
 
 
-def test_other_modules_are_explicitly_unimplemented():
+def test_identityshield_is_connected():
     response = client.post(
         "/api/v1/identityshield/analyze",
-        json={"content": "A user-submitted interaction for review."},
+        json={"content": "Someone is pretending to be bank support and asking for my OTP."},
     )
     assert response.status_code == 200
-    assert response.json()["status"] == "NOT_IMPLEMENTED"
-
+    assert response.json()["module"] == "identityshield"
+    assert response.json()["status"] == "COMPLETED"
 
 def test_empty_content_is_rejected():
     response = client.post(
@@ -46,6 +46,7 @@ def test_empty_content_is_rejected():
         json={"content": ""},
     )
     assert response.status_code == 422
+
 
 
 
