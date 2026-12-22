@@ -1,10 +1,15 @@
-﻿from backend.app.database.connection import (
+﻿
+from backend.app.database.connection import (
     Base,
     engine,
     get_db,
     init_db,
 )
-from backend.app.database.models import AnalysisRecord, User
+from backend.app.database.models import (
+    AnalysisRecord,
+    User,
+    UserSession,
+)
 
 __all__ = [
     "Base",
@@ -13,4 +18,5 @@ __all__ = [
     "init_db",
     "AnalysisRecord",
     "User",
+    "UserSession",
 ]

@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+﻿
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -32,14 +33,17 @@ async def get_db():
 
 
 async def init_db():
-    # Import both models so SQLAlchemy registers both tables.
-    from backend.app.database.models import AnalysisRecord, User
+    # Import models so SQLAlchemy registers all tables.
+    from backend.app.database.models import (
+        AnalysisRecord,
+        User,
+        UserSession,
+    )
 
     async with engine.begin() as connection:
-        # Create any tables that do not already exist.
         await connection.run_sync(Base.metadata.create_all)
 
-        # Safely migrate an existing SQLite history table.
+        # Migrate existing history tables safely.
         result = await connection.exec_driver_sql(
             "PRAGMA table_info(analysis_history)"
         )
@@ -54,10 +58,15 @@ async def init_db():
                 "ADD COLUMN user_id VARCHAR(36)"
             )
 
-        # Ensure the ownership lookup index exists, including on
-        # databases where the history table existed before this update.
         await connection.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS "
             "ix_analysis_history_user_id "
             "ON analysis_history (user_id)"
+        )
+
+        # Ensure the session ownership index exists.
+        await connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS "
+            "ix_user_sessions_user_id "
+            "ON user_sessions (user_id)"
         )
