@@ -1,4 +1,3 @@
-
 import asyncio
 import secrets
 
@@ -143,6 +142,62 @@ def test_login_wrong_password_still_counts_towards_limit(
             "email": "wrong-password@example.com",
             "password": "IncorrectPassword123!",
         },
+    )
+
+    assert limited_response.status_code == 429
+
+
+def test_public_analysis_endpoint_rate_limit(rate_limit_client):
+    client = rate_limit_client
+
+    payload = {
+        "content": "Hello, how are you?",
+    }
+
+    for _ in range(30):
+        response = client.post(
+            "/api/v1/scamshield/analyze",
+            json=payload,
+        )
+
+        assert response.status_code == 200
+
+    limited_response = client.post(
+        "/api/v1/scamshield/analyze",
+        json=payload,
+    )
+
+    assert limited_response.status_code == 429
+
+
+def test_public_aggregation_endpoint_rate_limit(rate_limit_client):
+    client = rate_limit_client
+
+    payload = {
+        "analyses": [
+            {
+                "module": "scamshield",
+                "status": "COMPLETED",
+                "risk_level": "REVIEW",
+                "indicators": ["Urgent payment request"],
+                "explanation": "Test analysis.",
+                "limitations": ["Rule-based analysis."],
+                "recommended_actions": ["Verify independently."],
+            }
+        ]
+    }
+
+    for _ in range(30):
+        response = client.post(
+            "/api/v1/intelligence/aggregate",
+            json=payload,
+        )
+
+        assert response.status_code == 200
+
+    limited_response = client.post(
+        "/api/v1/intelligence/aggregate",
+        json=payload,
     )
 
     assert limited_response.status_code == 429
