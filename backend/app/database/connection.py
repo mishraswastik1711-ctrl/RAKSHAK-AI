@@ -32,7 +32,32 @@ async def get_db():
 
 
 async def init_db():
-    from backend.app.database.models import AnalysisRecord
+    # Import both models so SQLAlchemy registers both tables.
+    from backend.app.database.models import AnalysisRecord, User
 
     async with engine.begin() as connection:
+        # Create any tables that do not already exist.
         await connection.run_sync(Base.metadata.create_all)
+
+        # Safely migrate an existing SQLite history table.
+        result = await connection.exec_driver_sql(
+            "PRAGMA table_info(analysis_history)"
+        )
+
+        existing_columns = {
+            row[1] for row in result.fetchall()
+        }
+
+        if "user_id" not in existing_columns:
+            await connection.exec_driver_sql(
+                "ALTER TABLE analysis_history "
+                "ADD COLUMN user_id VARCHAR(36)"
+            )
+
+        # Ensure the ownership lookup index exists, including on
+        # databases where the history table existed before this update.
+        await connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS "
+            "ix_analysis_history_user_id "
+            "ON analysis_history (user_id)"
+        )

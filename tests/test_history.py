@@ -1,8 +1,9 @@
-
 import asyncio
+import secrets
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -10,7 +11,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from backend.app.database import Base, get_db
+from backend.app.database import (
+    AnalysisRecord,
+    Base,
+    get_db,
+)
 from backend.app.intelligence.engine import aggregate_analyses
 from backend.app.main import app
 from backend.app.schemas.common import (
@@ -18,12 +23,19 @@ from backend.app.schemas.common import (
     AnalysisResponse,
 )
 
-client = TestClient(app)
+
+PASSWORD = "TestPassword123!"
 
 
 @pytest.fixture
-def history_client(tmp_path):
+def history_client(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "JWT_SECRET_KEY",
+        secrets.token_urlsafe(64),
+    )
+
     database_path = tmp_path / "test_history.db"
+
     test_engine = create_async_engine(
         f"sqlite+aiosqlite:///{database_path.as_posix()}",
         echo=False,
@@ -47,10 +59,39 @@ def history_client(tmp_path):
     app.dependency_overrides[get_db] = override_get_db
 
     with TestClient(app) as test_client:
+        registration = test_client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "first@example.com",
+                "password": PASSWORD,
+            },
+        )
+
+        assert registration.status_code == 201
+
+        token = registration.json()["access_token"]
+
+        test_client.headers.update(
+            {"Authorization": f"Bearer {token}"}
+        )
+
         yield test_client
 
     app.dependency_overrides.pop(get_db, None)
     asyncio.run(test_engine.dispose())
+
+
+def register_second_user(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "second@example.com",
+            "password": PASSWORD,
+        },
+    )
+
+    assert response.status_code == 201
+    return response.json()["access_token"]
 
 
 def module_report():
@@ -92,8 +133,8 @@ def aggregate_report():
     return aggregate_analyses(analyses).model_dump(mode="json")
 
 
-def test_save_module_report(history_client):
-    response = history_client.post(
+def save_module(client):
+    return client.post(
         "/api/v1/history",
         json={
             "analysis_type": "scamshield",
@@ -101,8 +142,22 @@ def test_save_module_report(history_client):
         },
     )
 
+
+def test_history_requires_authentication(history_client):
+    history_client.headers.pop("Authorization")
+
+    response = history_client.get("/api/v1/history")
+
+    assert response.status_code == 401
+
+
+def test_save_module_report(history_client):
+    response = save_module(history_client)
+
     assert response.status_code == 201
+
     data = response.json()
+
     assert data["analysis_type"] == "scamshield"
     assert data["risk_level"] == "REVIEW"
     assert data["report_data"]["module"] == "scamshield"
@@ -150,13 +205,7 @@ def test_reject_mismatched_module(history_client):
 
 def test_list_history_with_pagination(history_client):
     for _ in range(3):
-        response = history_client.post(
-            "/api/v1/history",
-            json={
-                "analysis_type": "scamshield",
-                "report_data": module_report(),
-            },
-        )
+        response = save_module(history_client)
         assert response.status_code == 201
 
     response = history_client.get(
@@ -170,14 +219,7 @@ def test_list_history_with_pagination(history_client):
 
 
 def test_get_history_record(history_client):
-    saved = history_client.post(
-        "/api/v1/history",
-        json={
-            "analysis_type": "scamshield",
-            "report_data": module_report(),
-        },
-    )
-
+    saved = save_module(history_client)
     record_id = saved.json()["id"]
 
     response = history_client.get(
@@ -189,14 +231,7 @@ def test_get_history_record(history_client):
 
 
 def test_delete_history_record(history_client):
-    saved = history_client.post(
-        "/api/v1/history",
-        json={
-            "analysis_type": "scamshield",
-            "report_data": module_report(),
-        },
-    )
-
+    saved = save_module(history_client)
     record_id = saved.json()["id"]
 
     response = history_client.delete(
@@ -209,6 +244,7 @@ def test_delete_history_record(history_client):
     missing = history_client.get(
         f"/api/v1/history/{record_id}"
     )
+
     assert missing.status_code == 404
 
 
@@ -220,6 +256,78 @@ def test_missing_history_record_returns_404(history_client):
     assert response.status_code == 404
 
 
+def test_user_cannot_read_another_users_history(history_client):
+    saved = save_module(history_client)
+    record_id = saved.json()["id"]
+
+    second_token = register_second_user(history_client)
+
+    history_client.headers.update(
+        {"Authorization": f"Bearer {second_token}"}
+    )
+
+    response = history_client.get(
+        f"/api/v1/history/{record_id}"
+    )
+
+    assert response.status_code == 404
+
+
+def test_user_cannot_delete_another_users_history(history_client):
+    saved = save_module(history_client)
+    record_id = saved.json()["id"]
+
+    second_token = register_second_user(history_client)
+
+    history_client.headers.update(
+        {"Authorization": f"Bearer {second_token}"}
+    )
+
+    response = history_client.delete(
+        f"/api/v1/history/{record_id}"
+    )
+
+    assert response.status_code == 404
+
+
+def test_users_only_see_their_own_history(history_client):
+    first_report = save_module(history_client)
+    assert first_report.status_code == 201
+
+    first_token = history_client.headers["Authorization"]
+
+    second_token = register_second_user(history_client)
+
+    history_client.headers.update(
+        {"Authorization": f"Bearer {second_token}"}
+    )
+
+    second_report = save_module(history_client)
+    assert second_report.status_code == 201
+
+    second_history = history_client.get("/api/v1/history")
+
+    assert second_history.status_code == 200
+    assert second_history.json()["total"] == 1
+    assert (
+        second_history.json()["items"][0]["id"]
+        == second_report.json()["id"]
+    )
+
+    history_client.headers.update(
+        {"Authorization": first_token}
+    )
+
+    first_history = history_client.get("/api/v1/history")
+
+    assert first_history.status_code == 200
+    assert first_history.json()["total"] == 1
+    assert (
+        first_history.json()["items"][0]["id"]
+        == first_report.json()["id"]
+    )
+
+
 def test_save_database_failure_returns_500(
     history_client,
     monkeypatch,
@@ -227,15 +335,13 @@ def test_save_database_failure_returns_500(
     async def failing_commit(self):
         raise SQLAlchemyError("Simulated database failure")
 
-    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
-
-    response = history_client.post(
-        "/api/v1/history",
-        json={
-            "analysis_type": "scamshield",
-            "report_data": module_report(),
-        },
+    monkeypatch.setattr(
+        AsyncSession,
+        "commit",
+        failing_commit,
     )
+
+    response = save_module(history_client)
 
     assert response.status_code == 500
     assert response.json()["detail"] == (
@@ -247,21 +353,20 @@ def test_delete_database_failure_rolls_back(
     history_client,
     monkeypatch,
 ):
-    saved = history_client.post(
-        "/api/v1/history",
-        json={
-            "analysis_type": "scamshield",
-            "report_data": module_report(),
-        },
-    )
+    saved = save_module(history_client)
 
     assert saved.status_code == 201
+
     record_id = saved.json()["id"]
 
     async def failing_commit(self):
         raise SQLAlchemyError("Simulated database failure")
 
-    monkeypatch.setattr(AsyncSession, "commit", failing_commit)
+    monkeypatch.setattr(
+        AsyncSession,
+        "commit",
+        failing_commit,
+    )
 
     response = history_client.delete(
         f"/api/v1/history/{record_id}"
@@ -272,7 +377,6 @@ def test_delete_database_failure_rolls_back(
         "Unable to delete the history record."
     )
 
-    # The failed deletion should have been rolled back.
     existing = history_client.get(
         f"/api/v1/history/{record_id}"
     )

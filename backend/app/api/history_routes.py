@@ -1,23 +1,29 @@
-﻿
-from datetime import datetime
-from typing import Any, Literal
+﻿from datetime import datetime
+from typing import Any, Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.database import AnalysisRecord, get_db
+from backend.app.api.auth_routes import get_current_user
+from backend.app.database import AnalysisRecord, User, get_db
 from backend.app.schemas.common import (
     AnalysisResponse,
     AggregatedAnalysisResponse,
 )
 
-history_router = APIRouter(prefix="/history", tags=["Analysis History"])
+
+history_router = APIRouter(
+    prefix="/history",
+    tags=["Analysis History"],
+)
 
 
 class HistoryCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     analysis_type: Literal[
         "scamshield",
         "webshield",
@@ -46,7 +52,9 @@ class HistoryListResponse(BaseModel):
     items: list[HistoryRecordResponse]
 
 
-def record_to_response(record: AnalysisRecord) -> HistoryRecordResponse:
+def record_to_response(
+    record: AnalysisRecord,
+) -> HistoryRecordResponse:
     return HistoryRecordResponse(
         id=record.id,
         analysis_type=record.analysis_type,
@@ -63,11 +71,12 @@ def record_to_response(record: AnalysisRecord) -> HistoryRecordResponse:
 @history_router.post(
     "",
     response_model=HistoryRecordResponse,
-    status_code=201,
+    status_code=status.HTTP_201_CREATED,
 )
 async def save_analysis(
     request: HistoryCreateRequest,
-    db: AsyncSession = Depends(get_db),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     try:
         if request.analysis_type == "intelligence":
@@ -98,22 +107,22 @@ async def save_analysis(
 
             risk_level = report.risk_level
 
-        # Persist only validated report fields.
         safe_report = report.model_dump(mode="json")
 
     except ValidationError as exc:
         raise HTTPException(
-            status_code=422,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid report data.",
         ) from exc
 
     except ValueError as exc:
         raise HTTPException(
-            status_code=422,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
 
     record = AnalysisRecord(
+        user_id=current_user.id,
         analysis_type=request.analysis_type,
         risk_level=risk_level,
         explanation=safe_report["explanation"],
@@ -131,7 +140,7 @@ async def save_analysis(
     except SQLAlchemyError as exc:
         await db.rollback()
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to save the analysis report.",
         ) from exc
 
@@ -143,16 +152,22 @@ async def save_analysis(
     response_model=HistoryListResponse,
 )
 async def list_history(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db),
 ):
+    user_filter = AnalysisRecord.user_id == current_user.id
+
     total = await db.scalar(
-        select(func.count()).select_from(AnalysisRecord)
+        select(func.count())
+        .select_from(AnalysisRecord)
+        .where(user_filter)
     )
 
     result = await db.scalars(
         select(AnalysisRecord)
+        .where(user_filter)
         .order_by(desc(AnalysisRecord.created_at))
         .offset(offset)
         .limit(limit)
@@ -173,13 +188,21 @@ async def list_history(
 )
 async def get_history_record(
     record_id: str,
-    db: AsyncSession = Depends(get_db),
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    record = await db.get(AnalysisRecord, record_id)
+    result = await db.execute(
+        select(AnalysisRecord).where(
+            AnalysisRecord.id == record_id,
+            AnalysisRecord.user_id == current_user.id,
+        )
+    )
+
+    record = result.scalar_one_or_none()
 
     if record is None:
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="History record not found.",
         )
 
@@ -189,13 +212,21 @@ async def get_history_record(
 @history_router.delete("/{record_id}")
 async def delete_history_record(
     record_id: str,
-    db: AsyncSession = Depends(get_db),
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    record = await db.get(AnalysisRecord, record_id)
+    result = await db.execute(
+        select(AnalysisRecord).where(
+            AnalysisRecord.id == record_id,
+            AnalysisRecord.user_id == current_user.id,
+        )
+    )
+
+    record = result.scalar_one_or_none()
 
     if record is None:
         raise HTTPException(
-            status_code=404,
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="History record not found.",
         )
 
@@ -206,7 +237,7 @@ async def delete_history_record(
     except SQLAlchemyError as exc:
         await db.rollback()
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to delete the history record.",
         ) from exc
 
