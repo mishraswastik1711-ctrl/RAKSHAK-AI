@@ -1,6 +1,7 @@
 ﻿from fastapi import APIRouter
 
 from backend.app.modules.scamshield.engine import analyze_message
+from backend.app.modules.webshield.engine import analyze_url
 from backend.app.schemas.common import (
     AnalysisRequest,
     AnalysisResponse,
@@ -17,6 +18,9 @@ async def analyze_content(
 ):
     if module == ModuleName.SCAMSHIELD:
         return analyze_message(request.content)
+
+    if module == ModuleName.WEBSHIELD:
+        return analyze_url(request.content)
 
     return AnalysisResponse(
         module=module,
