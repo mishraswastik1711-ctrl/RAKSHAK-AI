@@ -9,3 +9,4 @@ httpx
 greenlet
 pwdlib[argon2]
 PyJWT
+slowapi

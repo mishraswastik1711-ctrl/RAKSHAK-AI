@@ -1,3 +1,4 @@
+
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -5,7 +6,7 @@ from typing import Annotated
 
 import jwt
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -13,8 +14,10 @@ from pwdlib import PasswordHash
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from slowapi import Limiter
 
 from backend.app.database import User, get_db
+from backend.app.rate_limit import limiter
 
 
 load_dotenv()
@@ -44,6 +47,10 @@ def get_jwt_secret() -> str:
         )
 
     return secret
+
+
+def validate_auth_configuration() -> None:
+    get_jwt_secret()
 
 
 class RegisterRequest(BaseModel):
@@ -136,7 +143,7 @@ async def get_current_user(
             token,
             get_jwt_secret(),
             algorithms=[ALGORITHM],
-            options={"require": ["exp", "sub"]},
+            options={"require": ["exp", "sub", "iat"]},
         )
 
         user_id = payload.get("sub")
@@ -164,12 +171,14 @@ async def get_current_user(
     response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit("3/hour")
 async def register(
-    request: RegisterRequest,
+    request: Request,
+    payload: RegisterRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     existing = await db.execute(
-        select(User).where(User.email == request.email)
+        select(User).where(User.email == payload.email)
     )
 
     if existing.scalar_one_or_none() is not None:
@@ -179,8 +188,8 @@ async def register(
         )
 
     user = User(
-        email=request.email,
-        password_hash=password_hash.hash(request.password),
+        email=payload.email,
+        password_hash=password_hash.hash(payload.password),
     )
 
     try:
@@ -211,12 +220,14 @@ async def register(
     "/login",
     response_model=TokenResponse,
 )
+@limiter.limit("5/minute")
 async def login(
-    request: LoginRequest,
+    request: Request,
+    payload: LoginRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     result = await db.execute(
-        select(User).where(User.email == request.email)
+        select(User).where(User.email == payload.email)
     )
 
     user = result.scalar_one_or_none()
@@ -224,7 +235,7 @@ async def login(
     if (
         user is None
         or not password_hash.verify(
-            request.password,
+            payload.password,
             user.password_hash,
         )
     ):
